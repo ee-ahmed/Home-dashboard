@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Home Stock</title>
+<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#2f6f4f">
+<style>
+:root{--bg:#f6f5f1;--fg:#222;--card:#fff;--ac:#2f6f4f;--warn:#c0392b;--mu:#777}
+@media(prefers-color-scheme:dark){:root{--bg:#161816;--fg:#eee;--card:#222522;--ac:#5fb88a;--warn:#ff7a6b;--mu:#999}}
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:640px;margin:0 auto;padding:12px}
+h2{margin:6px 0}small{font-size:12px;color:var(--mu);font-weight:400}
+.c,.i{background:var(--card);border-radius:12px;padding:12px;margin:8px 0;box-shadow:0 1px 3px #0002}
+input,select,button{font:inherit;padding:9px;border-radius:8px;border:1px solid #8884;background:var(--bg);color:var(--fg);width:100%;margin:4px 0}
+button{background:var(--ac);color:#fff;border:0;cursor:pointer;width:auto;padding:9px 14px}
+.r{display:flex;gap:6px}.r>*{flex:1}
+.t{display:flex;gap:6px;overflow-x:auto}.t button{background:var(--card);color:var(--fg);border:1px solid #8884;white-space:nowrap}
+.t button.on{background:var(--ac);color:#fff}
+.i{display:flex;align-items:center;gap:10px}.i .n{flex:1}.i input[type=checkbox]{width:22px;height:22px;margin:0}
+.i button{padding:4px 11px;font-size:18px}.m{font-size:12px;color:var(--mu)}.lo{color:var(--warn);font-weight:600}
+.dn{text-decoration:line-through;opacity:.55}.q{min-width:24px;text-align:center}
+</style></head><body><div id="app"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let S=JSON.parse(localStorage.hh||'null')||{items:{},members:[],dirty:{},code:'',me:'',tab:'board',board:[]},online=true,built=false;
+S.board=S.board||[];const persist=()=>localStorage.hh=JSON.stringify(S);
+const isLow=i=>+i.qty<=+i.min;
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+
+async function sync(){
+  if(!S.code)return;
+  const sent={...S.dirty};
+  try{
+    const r=await fetch('/api/sync',{method:'POST',headers:{'content-type':'application/json','x-code':S.code},body:JSON.stringify({items:Object.values(sent)})});
+    if(r.status==401){S.code='';persist();return render('Wrong family code')}
+    const d=await r.json();
+    for(const k in sent)if(S.dirty[k]&&S.dirty[k].ts===sent[k].ts)delete S.dirty[k];
+    for(const i of d.items){const l=S.dirty[i.id];if(!l||l.ts<i.ts)S.items[i.id]=i}
+    S.members=d.members;S.board=d.board;online=true;
+  }catch{online=false}
+  persist();render();
+}
+async function api(m,u,body){try{const r=await fetch(u,{method:m,headers:{'content-type':'application/json','x-code':S.code},body:body&&JSON.stringify(body)});if(!r.ok)throw 0;S.board=await r.json();online=true;persist();render();return true}catch{alert('You are offline. The dashboard needs a connection.');return false}}
+function put(i){i.ts=Date.now();S.items[i.id]=i;S.dirty[i.id]=i;persist();render();sync()}
+
+function render(msg=''){
+  if(!S.code||!S.me){
+    built=false;
+    $('#app').innerHTML=`<div class="c"><h2>🏠 Home Stock</h2><p class="m">${esc(msg)}</p><input id="code" placeholder="Family code" value="${esc(S.code)}"><input id="me" placeholder="Your name (one word, same as in Telegram)" value="${esc(S.me)}"><button data-a="login">Join</button></div>`;return;
+  }
+  if(!built){
+    built=true;
+    $('#app').innerHTML=`<h2>🏠 Home Stock <small id="st"></small></h2><div id="tabs" class="t"></div><div id="bv"><div id="bl"></div><div class="c"><b>Post to dashboard</b><select id="bk"><option value="task">📌 Task</option><option value="message">💬 Message</option></select><input id="bt" placeholder="What should the family know?"><button data-a="post">Post &amp; notify everyone</button></div></div><div id="iv"><div id="list"></div>
+    <div class="c"><b>Add item</b><input id="n" placeholder="Item name"><div class="r"><select id="k"><option value="grocery">Groceries</option><option value="supply">Supplies</option></select><input id="q" type="number" min="0" value="1" title="Quantity"><input id="mn" type="number" min="0" value="1" title="Alert when at or below"></div><p class="m" style="margin:2px">Quantity · Alert when at or below</p><select id="as"></select><button data-a="add">Add</button></div></div>`;
+  }
+  const pend=Object.keys(S.dirty).length;
+  $('#st').textContent=(online?(pend?'syncing…':'✓ synced'):'⏳ offline, changes saved')+' · '+S.me;
+  $('#tabs').innerHTML=[['board','Dashboard'],['all','All'],['grocery','Groceries'],['supply','Supplies'],['mine','Mine'],['low','Low']].map(([t,l])=>`<button data-a="tab" data-t="${t}" class="${S.tab==t?'on':''}">${l}</button>`).join('');
+  $('#bv').hidden=S.tab!='board';$('#iv').hidden=S.tab=='board';
+  $('#bl').innerHTML=S.board.map(b=>`<div class="i"><div class="n"><div>${b.kind=='task'?'📌':'💬'} ${esc(b.text)}</div><div class="m">${esc(b.by)} · ${new Date(b.ts).toLocaleString()}</div></div><button data-a="bdel" data-id="${b.id}" style="background:none;color:var(--warn)">×</button></div>`).join('')||'<p class="m">Nothing on the dashboard yet.</p>';
+  const sel=$('#as'),v=sel.value;
+  sel.innerHTML=['',...new Set([...S.members,S.me])].map(m=>`<option value="${esc(m)}">${m?'Assign to '+esc(m):'Everyone (unassigned)'}</option>`).join('');sel.value=v;
+  const f={all:()=>1,grocery:i=>i.kind=='grocery',supply:i=>i.kind=='supply',mine:i=>i.assignee==S.me,low:isLow}[S.tab]||(()=>1);
+  const list=Object.values(S.items).filter(i=>!i.deleted&&f(i)).sort((a,b)=>isLow(b)-isLow(a)||a.name.localeCompare(b.name));
+  $('#list').innerHTML=list.map(i=>`<div class="i"><input type="checkbox" data-a="chk" data-id="${i.id}" ${i.checked?'checked':''}>
+    <div class="n"><div class="${i.checked?'dn':''}">${esc(i.name)}</div><div class="m">${i.kind=='supply'?'Supply':'Grocery'} · ${i.assignee?esc(i.assignee):'Everyone'} ${isLow(i)?'<span class="lo">· LOW</span>':''}</div></div>
+    <button data-a="inc" data-d="-1" data-id="${i.id}">−</button><span class="q">${i.qty}</span><button data-a="inc" data-d="1" data-id="${i.id}">+</button>
+    <button data-a="del" data-id="${i.id}" style="background:none;color:var(--warn)">×</button></div>`).join('')||'<p class="m">Nothing here yet.</p>';
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  const a=b.dataset.a,i=S.items[b.dataset.id];
+  if(a=='login'){S.code=$('#code').value.trim();S.me=$('#me').value.trim();if(S.code&&S.me){persist();sync()}}
+  else if(a=='tab'){S.tab=b.dataset.t;persist();render()}
+  else if(a=='add'){const n=$('#n').value.trim();if(!n)return;
+    put({id:uid(),name:n,kind:$('#k').value,qty:+$('#q').value,min:+$('#mn').value,assignee:$('#as').value,checked:false});$('#n').value=''}
+  else if(a=='post'){const t=$('#bt').value.trim();if(!t)return;api('POST','/api/board',{text:t,kind:$('#bk').value,by:S.me}).then(ok=>{if(ok)$('#bt').value=''})}
+  else if(a=='bdel')api('DELETE','/api/board/'+b.dataset.id);
+  else if(a=='inc')put({...i,qty:Math.max(0,+i.qty+ +b.dataset.d)});
+  else if(a=='del')put({...i,deleted:true});
+});
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset.a=='chk')put({...S.items[t.dataset.id],checked:t.checked})});
+addEventListener('online',sync);addEventListener('offline',()=>{online=false;render()});
+setInterval(sync,15000);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
+render();sync();
+</script></body></html>
